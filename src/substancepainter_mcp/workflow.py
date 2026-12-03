@@ -22,6 +22,7 @@ class UnifiedAdapter(PainterAdapter):
                 return export_mesh_maps_data(**args)
             plan = plan_mesh_maps()
             plan.pop("config", None)
+            plan.pop("configs", None)
             return plan
         return super().invoke(name, args)
 

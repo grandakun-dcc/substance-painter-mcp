@@ -18,7 +18,7 @@ def export_mesh_maps():
         _ACTION.setEnabled(False)
     try:
         result = export_mesh_maps_data(overwrite=True)
-        output_dir = result["output_directory"]
+        output_dir = "\n".join(result["output_directories"])
         count = len(result["files"])
         if result["status"] == "Cancelled":
             QtWidgets.QMessageBox.warning(
@@ -54,7 +54,7 @@ def start_plugin():
     _ACTION = QtGui.QAction("一键导出网格贴图", sp_ui.get_main_window())
     _ACTION.triggered.connect(export_mesh_maps)
     sp_ui.add_action(sp_ui.ApplicationMenu.File, _ACTION)
-    _ACTION.setToolTip("导出纹理集的 Normal、AO、Curvature 至父目录/SP_Texture")
+    _ACTION.setToolTip("导出 Normal、AO、Curvature；优先 DCC 贴图归档目录，未配置时使用 SP_Texture")
     _TOOLBAR = sp_ui.add_toolbar("SP_Texture", "sp_mesh_maps_toolbar")
     _TOOLBAR.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly)
     _TOOLBAR.addAction(_ACTION)

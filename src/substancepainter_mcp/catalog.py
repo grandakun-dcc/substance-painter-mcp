@@ -517,7 +517,8 @@ for spec in json.loads((Path(__file__).parent / "legacy/catalog.json").read_text
 
 op(
     "mesh_maps.plan_export",
-    "Read-only Normal/AO/Curvature TGA export plan. Uses texture-set names and SPP parent-parent/SP_Texture.",
+    "Read-only Normal/AO/Curvature TGA plan. Validates material archive names using configured DCC rules; "
+    "prefers archive Link_Texture paths, falling back to SPP parent-parent/SP_Texture when DCC is unconfigured.",
     api=["export.list_project_textures", "textureset.TextureSet.get_mesh_map_resource"],
 )
 op(

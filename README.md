@@ -73,7 +73,17 @@ $pythonExe = "$env:LOCALAPPDATA\MCP\SubstancePainter-MCP\.venv\Scripts\python.ex
 & $pythonExe .\batch_export.py --folder 'D:\GameProject\Character' --recursive --overwrite
 ```
 
-从纹理集已指定的网格贴图导出 **Normal / AO / Curvature**，文件为真实 8-bit TGA，名称 `<纹理集名>_Normal.tga` 等；UDIM 加 tile 后缀。输出为 SPP 所在目录的上一级下的 `SP_Texture`。保持工程贴图分辨率，只导出已有 mesh maps，缺少的项目会报告并跳过。
+从纹理集已指定的网格贴图导出 **Normal / AO / Curvature**，文件为真实 8-bit TGA，名称 `<纹理集名>_Normal.tga` 等；UDIM 加实际 tile 后缀。优先使用本机 DCC 规则识别的 ArtRaw/P4 工作区 `Link_Texture` 目录；未配置 Maya Flow 时，使用 SPP 所在目录的上一级下的 `SP_Texture`。保持工程贴图分辨率，只导出已有 mesh maps，缺少的项目会报告并跳过。
+
+归档查询复用 xiaota 导出工具的 `RepoDescriptionParser.exe` 和本机规则文件，沿用 `fileName`、`repoRoot`、`platform=Maya`、`unityProjectPath` 协议。自动从 `MAYA_MODULE_PATH`（Windows 包括用户及系统环境变量）发现 `scripts/jn_settings.json`，读取 `ArtRawProjectPath` 与 `UnityProjectPath`。多配置或自定义位置可在启动 Painter 前设置：
+
+```powershell
+$env:PAINTER_DCC_SETTINGS = 'D:\Tools\MayaFlow\scripts\jn_settings.json'
+```
+
+每个纹理集的材质名称通过同一个 `.fbx` 规则入口识别归属，取模型归档目录旁的 `Link_Texture`；若规则提供贴图或 `.material` 专属地址，也会查询并校验资产归属一致。名称不匹配、非法字符、未确定的多候选、不同资产目录、越出归档根目录及解析器错误都会阻止导出，已配置但失效的规则不会静默改用本地目录。这里校验材质名称及归档位置，不要求已有 `.material` 文件，也不解析其内容。
+
+一次导出会先检查全部纹理集和同名文件冲突，再按目标目录分组写入。计划和结果包含 `path_source`、`archives`、`output_directories`；多目录时 `output_directory` 为 `null`。规则查询在临时目录运行，不修改 Maya Flow 原有的 `ParseInputs` / `ParseResults`，也不执行 P4 checkout、提交或 Unity 导入。规则和解析器由使用者本机提供，不包含在此仓库或 wheel 中。
 
 批处理核验 worker PID、runtime 和源 SPP SHA-256；不保存源 SPP。拒绝切走批次开始前有未保存修改的工程。批次结束后恢复原工程或原始空状态；批次自行产生的导出设置 dirty 可被丢弃。同名文件默认拒绝覆盖，传 `--overwrite` 才覆盖。
 

@@ -1,5 +1,13 @@
 # 验收记录
 
+## 2026-12-03：DCC 归档识别与材质校验
+
+- 自动读取本机 Maya Flow 设置，使用 xiaota 同一归档解析器与规则查询材质归属，优先导出到 `Link_Texture`。未配置 DCC 时回退到原 `SP_Texture`；规则或材质校验失败时停止。
+- **105 / 105** 回归测试通过，覆盖 DCC 优先级、材质名称、归档一致性、越界及歧义拒绝、多目录分组、写入前全量冲突检查、取消后的已写文件、实际 UDIM 文件名、解析器错误与临时目录清理。
+- wheel 构建并安装到隔离环境成功；独立 Painter **12.1.5** worker 完成健康检查、空工程观察及真实围巾 SPP 预检。三张目标网格贴图识别到对应的 `Link_Texture`，模拟未配置 DCC 时回退到 `SP_Texture`，`DefaultMaterial` 被真实规则拒绝。
+- 真实工程只执行导出计划；未写入正式贴图。源 SPP 及 Maya Flow 原有 `ParseInputs` / `ParseResults` 前后 SHA-256 一致。
+- 本次材质校验覆盖名称及归档位置，不包含已有 `.material` 文件内容检查；未执行 P4 checkout、提交或 Unity 导入。临时 worker、验证环境和探测文件已清理，原有用户 Painter 进程保留。
+
 ## 2026-12-03：SP Mesh Maps 仓库集成
 
 - `install.ps1` 和 Python 安装器同时部署 MCP worker 与日常 Painter 的 `sp_mesh_maps` 菜单、工具栏入口。按钮与 MCP 共用 `mesh_export.py`；支持自定义用户插件目录，并沿用托管文件校验、替换前备份和卸载保护。
