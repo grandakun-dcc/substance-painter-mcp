@@ -1,4 +1,8 @@
-param([string]$Python = 'python')
+param(
+    [string]$Python = 'python',
+    [string]$MeshMapsPython,
+    [switch]$ReplaceEdited
+)
 
 $ErrorActionPreference = 'Stop'
 $installRoot = Join-Path $env:LOCALAPPDATA 'MCP\SubstancePainter-MCP'
@@ -12,7 +16,10 @@ if (-not (Test-Path $pythonExe)) {
 if ($LASTEXITCODE -ne 0) { throw 'Could not install SubstancePainter-MCP.' }
 $env:PAINTER_MCP_HOME = Join-Path $installRoot 'state'
 $env:PAINTER_MCP_CONNECTION = Join-Path $env:PAINTER_MCP_HOME 'connection.json'
-& $pythonExe -m substancepainter_mcp install
+$setupArgs = @('-m', 'substancepainter_mcp', 'install')
+if ($MeshMapsPython) { $setupArgs += @('--mesh-maps-python', $MeshMapsPython) }
+if ($ReplaceEdited) { $setupArgs += '--replace-edited' }
+& $pythonExe @setupArgs
 if ($LASTEXITCODE -ne 0) { throw 'Plugin installation did not complete.' }
 $config = @{
     mcpServers = @{
@@ -29,3 +36,4 @@ $config = @{
 }
 $config | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $PSScriptRoot 'mcp.json') -Encoding UTF8
 Write-Output 'Installed. Run start_painter.ps1, then import mcp.json into your MCP client.'
+Write-Output 'Restart Painter and enable Python > Plugins > sp_mesh_maps for the menu and toolbar.'

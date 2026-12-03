@@ -15,11 +15,25 @@ def fingerprint(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def install(painter_python=None, replace_edited=False):
+def default_mesh_maps_python():
+    documents = Path.home() / "Documents"
+    if sys.platform == "win32":
+        import ctypes
+
+        buffer = ctypes.create_unicode_buffer(32768)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buffer) != 0:
+            raise OSError("Could not locate the Windows Documents folder; use --mesh-maps-python.")
+        documents = Path(buffer.value)
+    return documents / "Adobe/Adobe Substance 3D Painter/python"
+
+
+def install(painter_python=None, replace_edited=False, mesh_maps_python=None):
     root = home()
     record_path = root / "installation.json"
     previous = json.loads(record_path.read_text("utf-8")) if record_path.exists() else {}
     python_root = Path(painter_python or previous.get("painter_python") or root / "python").resolve()
+    mesh_maps_root = Path(mesh_maps_python or previous.get("mesh_maps_python")
+                          or default_mesh_maps_python()).resolve()
     modules = root / "modules"
     package = Path(__file__).parent
     targets = {}
@@ -48,6 +62,14 @@ def install(painter_python=None, replace_edited=False):
         '"""Dedicated worker window policy, managed by SubstancePainter-MCP."""\n'
         "from substancepainter_mcp.worker_window import start_plugin, close_plugin\n"
     )
+    targets[mesh_maps_root / "plugins/sp_mesh_maps.py"] = (
+        '"""SP Mesh Maps toolbar, managed by SubstancePainter-MCP."""\n'
+        "import sys\n"
+        f"_modules = {str(modules)!r}\n"
+        "if _modules not in sys.path:\n"
+        "    sys.path.insert(0, _modules)\n"
+        "from substancepainter_mcp.mesh_maps_plugin import start_plugin, close_plugin\n"
+    )
     old_hashes = previous.get("files", {})
     changed = [str(path) for path, text in targets.items() if path.exists()
                and fingerprint(path) != hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -66,11 +88,14 @@ def install(painter_python=None, replace_edited=False):
         atomic_write(path, text)
     record = {"version": __version__, "python": sys.executable,
               "painter_python": str(python_root),
+              "mesh_maps_python": str(mesh_maps_root),
               "files": {str(path): fingerprint(path) for path in targets}}
     atomic_write(record_path, dumps(record))
     return {"installed": True, "version": __version__, "state": str(root),
             "painter_python": str(python_root), "backups": backups,
-            "hint": "Start a new worker with SUBSTANCE_PAINTER_PLUGINS_PATH pointing to painter_python."}
+            "mesh_maps_python": str(mesh_maps_root),
+            "hint": "Restart Painter and enable sp_mesh_maps in Python > Plugins for the toolbar; "
+                    "start the MCP worker with SUBSTANCE_PAINTER_PLUGINS_PATH pointing to painter_python."}
 
 
 def uninstall():

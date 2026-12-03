@@ -2,7 +2,7 @@
 
 合并 PainterMCP 与 SubstancePainterMCP 的新 MCP 项目，版本 **1.0.0**。
 
-一个 stdio MCP 服务提供 8 个顶层工具、45 个原生操作、79 个 `workflow.*` 操作，以及 2 个网格贴图导出操作。外部 Python 环境与 Painter 插件分离；Painter 内只依赖标准库和自带的 PySide6/Adobe API。
+一个 stdio MCP 服务提供 8 个顶层工具、45 个原生操作、79 个 `workflow.*` 操作，以及 2 个网格贴图导出操作。仓库同时分发 SP Mesh Maps 菜单和工具栏插件，与 MCP 共用导出核心。外部 Python 环境与 Painter 插件分离；Painter 内只依赖标准库和自带的 PySide6/Adobe API。
 
 ## 安装与启动
 
@@ -18,6 +18,20 @@
 启动脚本应保留在独立 PowerShell 窗口中。它创建最小化的后台 Painter，不切换现有编辑窗口。无需启用 Adobe 固定端口的 Remote Scripting。
 
 安装目录：`%LOCALAPPDATA%\MCP\SubstancePainter-MCP\.venv`；插件、连接和运行状态：该目录下的 `state`。将生成的 `mcp.json` 导入 TRAE 或其他 MCP 客户端。不同实例使用不同的 `PAINTER_MCP_HOME`、`PAINTER_MCP_CONNECTION` 与插件路径；可复制配置并通过 `start_painter.ps1 -WorkerRoot <独立state路径>` 启动另一个实例，先用相同环境变量执行 `python -m substancepainter_mcp install` 安装该实例插件。
+
+## SP Mesh Maps 菜单与工具栏
+
+`install.ps1` 同时将 `sp_mesh_maps.py` 安装到当前用户的 `Documents/Adobe/Adobe Substance 3D Painter/python/plugins`，Windows 使用系统实际的“文档”目录（支持重定向）。重启日常使用的 Painter，在 **Python → Plugins** 中启用 `sp_mesh_maps`，即可使用“文件”菜单中的“一键导出网格贴图”和 `SP_Texture` 工具栏。
+
+按钮与 MCP 的 `mesh_maps.plan_export` / `mesh_maps.export` 共用 `mesh_export.py`，导出格式、命名和目录保持一致。按钮直接在当前 Painter 工程执行，覆盖同名文件并显示结果；不需要启动 MCP 服务或后台 worker。插件从安装器托管的 `state/modules` 加载代码，保留该目录即可使用。
+
+如使用自定义用户插件目录，传入其 `python` 根目录；安装器会记住该位置，后续修复无需重复指定：
+
+```powershell
+.\install.ps1 -MeshMapsPython 'D:\PainterUser\python'
+```
+
+已有手工安装的同名 `sp_mesh_maps.py` 或自行修改过的托管文件时，安装器会停止并列出冲突。确认替换时使用 `.\install.ps1 -ReplaceEdited`，旧文件先备份到 `state/backups`。更新仓库后重新运行安装命令并重启 Painter；卸载命令同时移除未修改的按钮入口和 MCP 托管文件，保留用户改过的文件及备份。无需单独安装 Codex 技能。
 
 ## MCP 调用
 

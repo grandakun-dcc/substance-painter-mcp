@@ -18,6 +18,8 @@ def main():
     for action in ("install", "repair"):
         setup = commands.add_parser(action, help="Install or repair this fork's Painter plugin")
         setup.add_argument("--painter-python", type=Path)
+        setup.add_argument("--mesh-maps-python", type=Path,
+                           help="Painter user python directory for the mesh-map toolbar")
         setup.add_argument("--replace-edited", action="store_true")
     commands.add_parser("uninstall", help="Remove unchanged managed plugin files")
     doctor = commands.add_parser("doctor", help="Read connection health without printing credentials")
@@ -30,7 +32,7 @@ def main():
             return
         if args.command in ("install", "repair"):
             from .install import install
-            result = install(args.painter_python, args.replace_edited)
+            result = install(args.painter_python, args.replace_edited, args.mesh_maps_python)
         elif args.command == "uninstall":
             from .install import uninstall
             result = uninstall()
