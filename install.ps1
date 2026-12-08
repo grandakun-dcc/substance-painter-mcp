@@ -36,4 +36,4 @@ $config = @{
 }
 $config | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $PSScriptRoot 'mcp.json') -Encoding UTF8
 Write-Output 'Installed. Run start_painter.ps1, then import mcp.json into your MCP client.'
-Write-Output 'Restart Painter and enable Python > Plugins > sp_mesh_maps for the menu and toolbar.'
+Write-Output 'Restart Painter and enable sp_mesh_maps and sp_clipboard_texture in Python > Plugins.'

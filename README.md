@@ -2,7 +2,7 @@
 
 合并 PainterMCP 与 SubstancePainterMCP 的新 MCP 项目，版本 **1.0.0**。
 
-一个 stdio MCP 服务提供 8 个顶层工具、45 个原生操作、79 个 `workflow.*` 操作，以及 2 个网格贴图导出操作。仓库同时分发 SP Mesh Maps 菜单和工具栏插件，与 MCP 共用导出核心。外部 Python 环境与 Painter 插件分离；Painter 内只依赖标准库和自带的 PySide6/Adobe API。
+一个 stdio MCP 服务提供 8 个顶层工具、45 个原生操作、79 个 `workflow.*` 操作，以及 2 个网格贴图导出操作。仓库同时分发 ATOM 项目贴图导出和剪贴板图片导入两个 Painter 插件。外部 Python 环境与 Painter 插件分离；Painter 内只依赖标准库和自带的 PySide6/Adobe API。
 
 ## 安装与启动
 
@@ -19,11 +19,17 @@
 
 安装目录：`%LOCALAPPDATA%\MCP\SubstancePainter-MCP\.venv`；插件、连接和运行状态：该目录下的 `state`。将生成的 `mcp.json` 导入 TRAE 或其他 MCP 客户端。不同实例使用不同的 `PAINTER_MCP_HOME`、`PAINTER_MCP_CONNECTION` 与插件路径；可复制配置并通过 `start_painter.ps1 -WorkerRoot <独立state路径>` 启动另一个实例，先用相同环境变量执行 `python -m substancepainter_mcp install` 安装该实例插件。
 
-## SP Mesh Maps 菜单与工具栏
+## ATOM 项目贴图导出
 
-`install.ps1` 同时将 `sp_mesh_maps.py` 安装到当前用户的 `Documents/Adobe/Adobe Substance 3D Painter/python/plugins`，Windows 使用系统实际的“文档”目录（支持重定向）。重启日常使用的 Painter，在 **Python → Plugins** 中启用 `sp_mesh_maps`，即可使用“文件”菜单中的“一键导出网格贴图”和 `SP_Texture` 工具栏。
+`install.ps1` 同时将 `sp_mesh_maps.py` 安装到当前用户的 `Documents/Adobe/Adobe Substance 3D Painter/python/plugins`，Windows 使用系统实际的“文档”目录（支持重定向）。重启日常使用的 Painter，在 **Python → Plugins** 中启用 `sp_mesh_maps`，即可使用“文件”菜单中的“导出ATOM项目贴图”和 `SP_Texture` 工具栏中的同名按钮。
 
-按钮与 MCP 的 `mesh_maps.plan_export` / `mesh_maps.export` 共用 `mesh_export.py`，导出格式、命名和目录保持一致。按钮直接在当前 Painter 工程执行，覆盖同名文件并显示结果；不需要启动 MCP 服务或后台 worker。插件从安装器托管的 `state/modules` 加载代码，保留该目录即可使用。
+按钮与 MCP 的 `mesh_maps.plan_export` / `mesh_maps.export` 共用 `mesh_export.py`，网格贴图导出接口保持可用。界面只保留 ATOM 项目贴图导出按钮，直接在当前 Painter 工程执行，覆盖同名文件并显示结果；不需要启动 MCP 服务或后台 worker。插件从安装器托管的 `state/modules` 加载代码，保留该目录即可使用。
+
+同一插件的 **导出ATOM项目贴图** 按钮按本机 `Atom_dmrm` 和 `Atom_color_new` 预设打包 `_d`、`_m`、`_nor`、`_e`、`_01_mask`、`_02_mask`，输出 8-bit TGA，沿用工程分辨率。DCC 规则匹配到的材质沿用 `Link_Texture` 归档目录，未匹配到的材质使用 SP 自带的默认导出目录（`export.get_default_export_path()`）。没有对应来源通道或实际像素为纯黑的贴图会跳过，结果弹窗列出跳过原因；检查覆盖前先在临时目录导出和检查完整像素，保留极小的非黑细节，临时文件自动清理。
+
+使用前需要将项目的 `Atom_dmrm.spexp` 和 `Atom_color_new.spexp` 安装到 Painter 的用户 `assets/export-presets` 目录；这两个项目预设不随仓库分发。缺少预设时插件会提示，不会猜测通道打包规则。
+
+`_d` 有 Opacity 通道时输出 RGBA（包括全不透明的 Alpha），没有时输出 RGB。两张 mask 按预设保留 RGBA，不存在的遮罩来源通道填黑；纯黑检查包含 mask 的 Alpha。纯黑底色如果透明度包含有效的非全不透明数据也会保留。跳过的文件不覆盖或删除目标目录中已有的同名文件。
 
 如使用自定义用户插件目录，传入其 `python` 根目录；安装器会记住该位置，后续修复无需重复指定：
 
@@ -32,6 +38,14 @@
 ```
 
 已有手工安装的同名 `sp_mesh_maps.py` 或自行修改过的托管文件时，安装器会停止并列出冲突。确认替换时使用 `.\install.ps1 -ReplaceEdited`，旧文件先备份到 `state/backups`。更新仓库后重新运行安装命令并重启 Painter；卸载命令同时移除未修改的按钮入口和 MCP 托管文件，保留用户改过的文件及备份。无需单独安装 Codex 技能。
+
+## 剪贴板图片导入
+
+安装器同时安装 `sp_clipboard_texture.py`。重启 Painter，在 **Python → Plugins** 启用 `sp_clipboard_texture`，复制图片内容或截图后，在已打开的项目中按 **Ctrl+Alt+V**，或点击“粘贴图片到项目”。图片导入到 **Project / Texture**，自动命名为 `Clipboard_Texture_日期_时间_微秒`。保留剪贴板提供的透明通道；剪贴板中需要有图片像素，仅复制文字、链接或文件路径无法导入。
+
+导入用 PNG 会保留到项目成功保存或关闭，兼容 Painter 延迟读取；随后自动清理。禁用插件不会提前删除尚未保存图片的来源文件。资源保存到 `.spp` 后随项目保留。
+
+只需要剪贴板插件时，也可以将 `src/substancepainter_mcp/clipboard_texture.py` 复制到用户 `python/plugins` 目录并改名为 `sp_clipboard_texture.py`，它不依赖 MCP 安装目录。两个插件都不需要启动 MCP 服务或后台 worker。
 
 ## MCP 调用
 

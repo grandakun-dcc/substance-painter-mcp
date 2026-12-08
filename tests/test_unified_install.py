@@ -47,13 +47,30 @@ def test_toolbar_uses_shared_exporter_and_uninstalls_with_worker(tmp_path, monke
     assert "substancepainter_mcp.mesh_maps_plugin import start_plugin, close_plugin" in source
     assert "build_export_config" not in source
     modules = tmp_path / "state/modules/substancepainter_mcp"
-    assert "from .mesh_export import export_mesh_maps_data" in (
+    assert "from .mesh_export import export_project_textures_data" in (
         modules / "mesh_maps_plugin.py").read_text("utf-8")
     assert (modules / "mesh_export.py").is_file()
     assert install()["installed"]
     assert toolbar.read_text("utf-8") == source
     assert str(toolbar) in uninstall()["removed"]
     assert not toolbar.exists()
+
+
+def test_clipboard_plugin_is_standalone_managed_and_preserves_edits(tmp_path, monkeypatch,
+                                                                   painter_user_python):
+    monkeypatch.setenv("PAINTER_MCP_HOME", str(tmp_path / "state"))
+    assert install()["installed"]
+    plugin = painter_user_python / "plugins/sp_clipboard_texture.py"
+    source = plugin.read_text("utf-8")
+    assert '"Ctrl+Alt+V"' in source
+    assert "resource.Usage.TEXTURE" in source
+    assert "statusBar" not in source
+    assert "substancepainter_mcp" not in source
+    assert install()["installed"]
+    plugin.write_text("# preserve user clipboard plugin\n", "utf-8")
+    assert not install()["installed"]
+    assert str(plugin) in uninstall()["preserved"]
+    assert plugin.read_text("utf-8") == "# preserve user clipboard plugin\n"
 
 
 def test_existing_toolbar_requires_backup_and_custom_path_survives_repair(tmp_path, monkeypatch):

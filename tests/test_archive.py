@@ -61,6 +61,16 @@ def test_invalid_material_cannot_silently_fall_back(repository, monkeypatch):
         resolve(repository, monkeypatch, {})
 
 
+def test_project_export_can_leave_unmatched_materials_for_sp_default(repository, monkeypatch):
+    root, _ = repository
+    monkeypatch.setattr(archive, "_parse", lambda *args: {
+        "Known.fbx": entry(root / "Known/Link_FBX")})
+    result = archive.resolve_archives(root / "project.spp", {"Known": [], "Unknown": []},
+                                      allow_missing=True)
+    assert set(result) == {"Known"}
+    assert archive.resolve_archives(root / "project.spp", {"Unknown": []}, allow_missing=True) is None
+
+
 @pytest.mark.parametrize("relative", ["../outside/Link_FBX", "Asset/WrongFolder"])
 def test_invalid_archive_path_is_rejected(repository, monkeypatch, relative):
     root, _ = repository

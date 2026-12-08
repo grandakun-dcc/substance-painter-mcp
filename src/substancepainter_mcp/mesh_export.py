@@ -1,7 +1,11 @@
 """One-click export of the mesh maps assigned in Texture Set Settings."""
 
 from pathlib import Path
+from copy import deepcopy
 import re
+import shutil
+import struct
+from tempfile import TemporaryDirectory
 
 import substance_painter.export as sp_export
 import substance_painter.project as sp_project
@@ -21,18 +25,58 @@ def _filename_part(value):
     return re.sub(r'[<>:"/\\|?*$\x00-\x1f]', "_", value).strip(" .") or "Unnamed"
 
 
-def build_export_config():
+def _project_maps():
+    presets = {preset.resource_id.name: preset
+               for preset in sp_export.list_resource_export_presets()}
+    maps = {}
+    for name in ("Atom_dmrm", "Atom_color_new"):
+        if name not in presets:
+            raise RuntimeError("缺少项目导出预设 {}，请先将对应 .spexp 安装到 SP。".format(name))
+        for entry in presets[name].list_output_maps():
+            maps[entry["fileName"]] = entry
+    result = []
+    for suffix in ("d", "m", "nor", "e", "01_mask", "02_mask"):
+        key = "$textureSet_" + suffix
+        if key not in maps:
+            raise RuntimeError("Atom 导出预设缺少 {} 贴图，请检查预设。".format(key))
+        result.append(deepcopy(maps[key]))
+    return result
+
+
+def _has_source(channel, stack, texture_set):
+    kind, name = channel["srcMapType"], channel["srcMapName"]
+    if kind == "defaultMap":
+        return False
+    if kind == "documentMap":
+        names = {"baseColor": "BaseColor", "opacity": "Opacity", "metallic": "Metallic",
+                 "roughness": "Roughness", "emissive": "Emissive", "normal": "Normal"}
+        enum_name = "User" + name[4:] if name.startswith("user") else names.get(name)
+        channel_type = getattr(sp_textureset.ChannelType, enum_name, None) if enum_name else None
+        return channel_type is None or stack.has_channel(channel_type)
+    if kind == "meshMap" and name == "ambient_occlusion":
+        return texture_set.get_mesh_map_resource(sp_textureset.MeshMapUsage.AO) is not None
+    if kind == "virtualMap" and name.startswith("Normal_"):
+        return (stack.has_channel(sp_textureset.ChannelType.Normal)
+                or stack.has_channel(sp_textureset.ChannelType.Height)
+                or texture_set.get_mesh_map_resource(sp_textureset.MeshMapUsage.Normal) is not None)
+    return True
+
+
+def build_export_config(map_kind="mesh"):
     """Read the current project and prepare an export without changing it."""
     if not sp_project.is_open():
         raise RuntimeError("请先打开一个 Substance 3D Painter 工程。")
     if sp_project.is_busy():
         raise RuntimeError("Painter 正在处理任务，请完成烘焙或其他操作后再导出。")
     project_file = sp_project.file_path()
-    if not project_file:
+    if not project_file and map_kind == "mesh":
         raise RuntimeError("请先保存当前工程为 .spp 文件，以确定导出目录。")
+    if map_kind not in ("mesh", "project"):
+        raise ValueError("未知的贴图导出类型：{}".format(map_kind))
+    templates = _project_maps() if map_kind == "project" else None
 
-    project_path = Path(project_file)
-    output_dir = project_path.parent.parent / "SP_Texture"
+    output_dir = (Path(sp_export.get_default_export_path()) if templates
+                  else Path(project_file).parent.parent / "SP_Texture")
     config = {
         "exportPath": output_dir.as_posix(),
         "exportShaderParams": False,
@@ -43,7 +87,7 @@ def build_export_config():
                 "fileFormat": "tga",
                 "bitDepth": "8",
                 "dithering": False,
-                "paddingAlgorithm": "passthrough",
+                "paddingAlgorithm": "infinite" if templates else "passthrough",
                 "dilationDistance": 0,
             }
         }],
@@ -58,7 +102,34 @@ def build_export_config():
                                .format(texture_name))
         tile_suffix = "_$udim" if texture_set.has_uv_tiles() else ""
         maps = []
-        for label, usage, source, channels in _MAPS:
+        if templates:
+            stacks = texture_set.all_stacks()
+            if not stacks:
+                missing.append("{}：没有图层堆栈".format(texture_name))
+                continue
+            stack = stacks[0]
+            for template in templates:
+                entry = deepcopy(template)
+                is_diffuse = entry["fileName"].endswith("_d")
+                if is_diffuse and not stack.has_channel(sp_textureset.ChannelType.Opacity):
+                    entry["channels"] = [channel for channel in entry["channels"]
+                                         if channel["destChannel"] != "A"]
+                source_channels = [channel for channel in entry["channels"]
+                                   if not (is_diffuse and channel["destChannel"] == "A")]
+                if not any(_has_source(channel, stack, texture_set) for channel in source_channels):
+                    missing.append("{}：无对应通道".format(entry["fileName"].replace("$textureSet", prefix)))
+                    continue
+                if entry["fileName"].endswith("_mask"):
+                    for channel in entry["channels"]:
+                        if not _has_source(channel, stack, texture_set):
+                            channel.update(srcMapType="defaultMap", srcMapName="black", srcChannel="R")
+                entry["fileName"] = entry["fileName"].replace("$textureSet", prefix) + tile_suffix
+                filename = entry["fileName"]
+                if filename.casefold() in names:
+                    raise RuntimeError("纹理集名称生成了重复文件名：{}。".format(filename))
+                names.add(filename.casefold())
+                maps.append(entry)
+        for label, usage, source, channels in (() if templates else _MAPS):
             if texture_set.get_mesh_map_resource(usage) is None:
                 missing.append("{}：{}".format(texture_name, label))
                 continue
@@ -79,7 +150,7 @@ def build_export_config():
             })
         if not maps:
             continue
-        preset_name = "mesh_maps_{}".format(index)
+        preset_name = "{}_maps_{}".format(map_kind, index)
         config["exportPresets"].append({"name": preset_name, "maps": maps})
         root_path = texture_name
         if texture_set.is_layered_material():
@@ -92,29 +163,36 @@ def build_export_config():
             "exportPreset": preset_name,
         })
     if not config["exportList"]:
+        if templates:
+            return config, missing
         raise RuntimeError(
             "纹理集中没有可导出的 Normal、AO 或 Curvature 网格贴图。\n"
             "请先在“纹理集设置 → 网格贴图”中烘焙或指定这些贴图。")
     return config, missing
 
 
-def plan_mesh_maps():
+def plan_mesh_maps(map_kind="mesh"):
     """Return a read-only plan usable by the Painter MCP execute_python tool."""
-    config, missing = build_export_config()
+    config, missing = build_export_config(map_kind)
     materials = {}
     for item, preset in zip(config["exportList"], config["exportPresets"]):
         preview = {**config, "exportList": [item], "exportPresets": [preset]}
         listed = sp_export.list_project_textures(preview)
         materials[item["rootPath"].split("/")[0]] = [
             Path(path).name for group in listed.values() for path in group]
-    archives = resolve_archives(sp_project.file_path(), materials)
+    if map_kind == "project":
+        archives = (resolve_archives(sp_project.file_path(), materials, allow_missing=True)
+                    if sp_project.file_path() and materials else None)
+    else:
+        archives = resolve_archives(sp_project.file_path(), materials)
     configs = []
     if archives is None:
         configs.append(config)
     else:
         grouped = {}
         for item, preset in zip(config["exportList"], config["exportPresets"]):
-            directory = archives[item["rootPath"].split("/")[0]]["output_directory"]
+            directory = archives.get(item["rootPath"].split("/")[0], {}).get(
+                "output_directory", config["exportPath"])
             if directory not in grouped:
                 grouped[directory] = {**config, "exportPath": Path(directory).as_posix(),
                                       "exportList": [], "exportPresets": []}
@@ -128,7 +206,7 @@ def plan_mesh_maps():
         if any(path.parent != Path(job["exportPath"]) for path in job_paths):
             raise RuntimeError("Painter 生成的文件路径超出了已核验的贴图归档目录。")
         paths.extend(job_paths)
-    if not paths:
+    if not paths and map_kind != "project":
         raise RuntimeError("Painter 没有生成可导出的贴图列表。")
     if len({str(path).casefold() for path in paths}) != len(paths):
         raise RuntimeError("导出文件名重复，请检查纹理集名称或 UV Tile 编号。")
@@ -137,7 +215,8 @@ def plan_mesh_maps():
         "project": sp_project.file_path(),
         "output_directory": output_dirs[0] if len(output_dirs) == 1 else None,
         "output_directories": output_dirs,
-        "path_source": "dcc" if archives is not None else "spp",
+        "path_source": ("mixed" if archives and len(archives) < len(materials) else "dcc"
+                        if archives else "sp_default" if map_kind == "project" else "spp"),
         "archives": list(archives.values()) if archives is not None else [],
         "files": [str(path) for path in paths],
         "conflicts": [str(path) for path in paths if path.exists()],
@@ -146,9 +225,9 @@ def plan_mesh_maps():
         "configs": configs,
     }
 
-def export_mesh_maps_data(overwrite=False):
+def export_mesh_maps_data(overwrite=False, map_kind="mesh"):
     """Export assigned mesh maps and return JSON-compatible data without dialogs."""
-    plan = plan_mesh_maps()
+    plan = plan_mesh_maps(map_kind)
     if plan["conflicts"] and not overwrite:
         raise FileExistsError("已有 {} 张同名贴图；覆盖导出时请指定 overwrite=True。"
                              .format(len(plan["conflicts"])))
@@ -185,3 +264,105 @@ def export_mesh_maps_data(overwrite=False):
         "files": sorted(str(path) for path in written),
         "missing": plan["missing"],
     }
+
+
+def export_project_textures_data(overwrite=False):
+    """Stage Atom outputs and publish only maps with channels and nonblack pixels."""
+    plan = plan_mesh_maps("project")
+    files, skipped, messages = [], list(plan["missing"]), []
+    status = "Success"
+    with TemporaryDirectory(prefix="sp_atom_export_") as directory:
+        staged = []
+        for index, config in enumerate(plan["configs"]):
+            if not config["exportList"]:
+                continue
+            staging_dir = Path(directory) / str(index)
+            staging_dir.mkdir()
+            result = sp_export.export_project_textures({**config, "exportPath": staging_dir.as_posix()})
+            if result.message:
+                messages.append(result.message)
+            if result.status == sp_export.ExportStatus.Cancelled:
+                status = "Cancelled"
+                break
+            if result.status != sp_export.ExportStatus.Success:
+                raise RuntimeError("ATOM 贴图导出失败：{}".format(result.message))
+            current = {Path(path) for group in result.textures.values() for path in group}
+            expected = {Path(path).name for path in plan["files"]
+                        if Path(path).parent == Path(config["exportPath"])}
+            if {path.name for path in current} != expected:
+                raise RuntimeError("ATOM 贴图导出不完整，未写入目标目录。")
+            for path in sorted(current):
+                if path.parent != staging_dir or not path.is_file() or not path.stat().st_size:
+                    raise RuntimeError("ATOM 导出返回了无效的临时贴图路径。")
+                mask_or_normal = re.search(r"_(?:\d+_mask|nor)(?:_\d+)?$", path.stem) is not None
+                is_diffuse = re.search(r"_d(?:_\d+)?$", path.stem) is not None
+                if _is_black(path, "RGBA" if mask_or_normal else "RGB", opacity=is_diffuse):
+                    skipped.append("{}：纯黑".format(path.name))
+                else:
+                    if is_diffuse:
+                        for preset in config["exportPresets"]:
+                            for entry in preset["maps"]:
+                                pattern = re.escape(entry["fileName"]).replace(r"\$udim", r"\d+")
+                                if (re.fullmatch(pattern, path.stem)
+                                        and any(channel["destChannel"] == "A" for channel in entry["channels"])):
+                                    _preserve_diffuse_alpha(path)
+                    staged.append((path, Path(config["exportPath"]) / path.name))
+        if status != "Cancelled":
+            conflicts = [target for _, target in staged if target.exists()]
+            if conflicts and not overwrite:
+                raise FileExistsError("已有 {} 张同名贴图；覆盖导出时请指定 overwrite=True。".format(len(conflicts)))
+            for source, target in staged:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
+                files.append(str(target))
+    return {"project": plan["project"], "output_directory": plan["output_directory"],
+            "output_directories": plan["output_directories"], "path_source": plan["path_source"],
+            "archives": plan["archives"], "status": status, "message": "\n".join(messages),
+            "files": sorted(files), "missing": [], "skipped": skipped}
+
+
+def _is_black(path, channels, opacity=False):
+    from PySide6.QtGui import QImage
+
+    image = QImage(str(path))
+    if image.isNull():
+        raise RuntimeError("无法读取导出贴图以检查纯黑像素：{}".format(path.name))
+    image = image.convertToFormat(QImage.Format_RGBA8888)
+    data = image.constBits()
+    alpha_nonzero = False
+    alpha_not_opaque = False
+    # Inspect exact 8-bit output in bounded chunks; never downsample small mask details.
+    for offset in range(0, image.sizeInBytes(), 1024 * 1024):
+        chunk = data[offset:offset + 1024 * 1024]
+        for channel in channels:
+            pixels = chunk["RGBA".index(channel)::4].tobytes()
+            if pixels.count(0) != len(pixels):
+                return False
+        if opacity:
+            alpha = chunk[3::4].tobytes()
+            alpha_nonzero |= alpha.count(0) != len(alpha)
+            alpha_not_opaque |= alpha.count(255) != len(alpha)
+    return not (opacity and alpha_nonzero and alpha_not_opaque)
+
+
+def _preserve_diffuse_alpha(path):
+    # Painter can omit an all-opaque alpha even when Opacity exists in the project.
+    with path.open("rb") as source:
+        header = source.read(18)
+    if len(header) == 18 and header[16] == 32:
+        return
+    from PySide6.QtGui import QImage
+
+    image = QImage(str(path)).convertToFormat(QImage.Format_RGBA8888)
+    if image.isNull():
+        raise RuntimeError("无法保留底色贴图的 Alpha：{}".format(path.name))
+    header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0,
+                         image.width(), image.height(), 32, 0x28)
+    data = image.constBits()
+    with path.open("wb") as target:
+        target.write(header)
+        for offset in range(0, image.sizeInBytes(), 1024 * 1024):
+            pixels = bytearray(data[offset:offset + 1024 * 1024])
+            pixels[0::4], pixels[2::4] = pixels[2::4], pixels[0::4]
+            target.write(pixels)
+        target.write(b"\0" * 8 + b"TRUEVISION-XFILE.\0")

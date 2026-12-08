@@ -57,13 +57,13 @@ def exporter(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location("substancepainter_mcp.mesh_export", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    monkeypatch.setattr(module, "resolve_archives", lambda *args: None)
+    monkeypatch.setattr(module, "resolve_archives", lambda *args, **kwargs: None)
     return SimpleNamespace(module=module, api=export, calls=calls, textures=textures,
                            fallback=project_path.parent.parent / "SP_Texture", root=tmp_path)
 
 
 def routes(exporter, monkeypatch, directories):
-    monkeypatch.setattr(exporter.module, "resolve_archives", lambda project, materials: {
+    monkeypatch.setattr(exporter.module, "resolve_archives", lambda project, materials, **kwargs: {
         name: {"texture_set": name, "output_directory": str(directory), "path_source": "dcc"}
         for name, directory in zip(materials, directories)})
 
@@ -158,3 +158,122 @@ def test_archive_query_uses_painters_actual_udim_filenames(exporter, monkeypatch
     monkeypatch.setattr(exporter.module, "resolve_archives", capture)
     exporter.module.plan_mesh_maps()
     assert all(name.endswith("_1011.tga") for name in queried["Asset_01a"])
+
+
+@pytest.fixture
+def project_exporter(exporter, monkeypatch):
+    def preset(name, suffixes):
+        maps = [{"fileName": "$textureSet_" + suffix,
+                 "parameters": {"bitDepth": "8", "fileFormat": "tga"},
+                 "channels": [{"destChannel": "A", "srcChannel": "L",
+                               "srcMapType": "documentMap", "srcMapName": "user8"}]}
+                for suffix in suffixes]
+        for item in maps:
+            if item["fileName"].endswith("_d"):
+                item["channels"] = [
+                    {"destChannel": dest, "srcChannel": dest,
+                     "srcMapType": "documentMap", "srcMapName": "user8"} for dest in "RGB"] + [
+                    {"destChannel": "A", "srcChannel": "L", "srcMapType": "documentMap",
+                     "srcMapName": "opacity"}]
+        return SimpleNamespace(resource_id=SimpleNamespace(name=name), list_output_maps=lambda: maps)
+
+    exporter.api.list_resource_export_presets = lambda: [
+        preset("Atom_dmrm", ["d", "m", "nor", "e", "01_mask"]),
+        preset("Atom_color_new", ["01_mask", "02_mask"])]
+    exporter.default = exporter.root / "SP_Default"
+    exporter.api.get_default_export_path = lambda: str(exporter.default)
+    texture_module = exporter.module.sp_textureset
+    texture_module.ChannelType = SimpleNamespace(User8="User8", Opacity="Opacity")
+    exporter.available = {"User8", "Opacity"}
+    for texture_set in exporter.textures:
+        texture_set.all_stacks = lambda: [SimpleNamespace(
+            has_channel=lambda channel: channel in exporter.available)]
+    monkeypatch.setattr(exporter.module, "_is_black", lambda *args, **kwargs: False)
+    monkeypatch.setattr(exporter.module, "_preserve_diffuse_alpha", lambda *args: None)
+    return exporter
+
+
+def test_project_export_writes_all_six_maps_to_each_material_archive(project_exporter, monkeypatch):
+    exporter = project_exporter
+    directories = [exporter.root / name / "Link_Texture" for name in ("A", "B")]
+    routes(exporter, monkeypatch, directories)
+    result = exporter.module.export_project_textures_data()
+    assert len(result["files"]) == 12 and len(exporter.calls) == 2
+    for name, directory in zip(("Asset_01a", "Other_01a"), directories):
+        assert {path.name for path in directory.iterdir()} == {
+            name + suffix + ".tga" for suffix in ("_d", "_m", "_nor", "_e", "_01_mask", "_02_mask")}
+    channels = exporter.calls[0]["exportPresets"][0]["maps"][-1]["channels"]
+    assert channels == [{"destChannel": "A", "srcChannel": "L",
+                         "srcMapType": "documentMap", "srcMapName": "user8"}]
+
+
+def test_missing_atom_preset_stops_before_export(project_exporter):
+    exporter = project_exporter
+    exporter.api.list_resource_export_presets = lambda: []
+    with pytest.raises(RuntimeError, match="缺少项目导出预设"):
+        exporter.module.export_project_textures_data()
+    assert not exporter.calls and not exporter.fallback.exists()
+
+
+def test_project_export_conflicts_stop_before_any_archive_is_written(project_exporter, monkeypatch):
+    exporter = project_exporter
+    directories = [exporter.root / name / "Link_Texture" for name in ("A", "B")]
+    directories[1].mkdir(parents=True)
+    existing = directories[1] / "Other_01a_02_mask.tga"
+    existing.write_bytes(b"existing mask")
+    routes(exporter, monkeypatch, directories)
+    with pytest.raises(FileExistsError):
+        exporter.module.export_project_textures_data()
+    assert len(exporter.calls) == 2 and not directories[0].exists()
+    assert existing.read_bytes() == b"existing mask"
+
+
+def test_project_export_uses_sp_default_without_dcc_match(project_exporter):
+    result = project_exporter.module.export_project_textures_data()
+    assert result["path_source"] == "sp_default"
+    assert result["output_directory"] == str(project_exporter.default)
+    assert len(result["files"]) == 12
+    assert not project_exporter.fallback.exists()
+
+
+def test_project_export_can_mix_dcc_and_sp_default(project_exporter, monkeypatch):
+    exporter = project_exporter
+    directory = exporter.root / "Archive/Link_Texture"
+    monkeypatch.setattr(exporter.module, "resolve_archives", lambda *args, **kwargs: {
+        "Asset_01a": {"output_directory": str(directory)}})
+    result = exporter.module.export_project_textures_data()
+    assert result["path_source"] == "mixed"
+    assert {Path(path).parent for path in result["files"]} == {directory, exporter.default}
+
+
+def test_no_source_channels_skips_all_outputs(project_exporter):
+    exporter = project_exporter
+    exporter.available.clear()
+    result = exporter.module.export_project_textures_data()
+    assert not result["files"] and len(result["skipped"]) == 12
+    assert not exporter.calls and not exporter.default.exists()
+
+
+def test_black_outputs_do_not_replace_existing_files(project_exporter, monkeypatch):
+    exporter = project_exporter
+    exporter.default.mkdir()
+    existing = exporter.default / "Asset_01a_e.tga"
+    existing.write_bytes(b"previous emission")
+    monkeypatch.setattr(exporter.module, "_is_black", lambda path, *args, **kwargs: path.stem.endswith("_e"))
+    result = exporter.module.export_project_textures_data(overwrite=True)
+    assert len(result["files"]) == 10 and len(result["skipped"]) == 2
+    assert existing.read_bytes() == b"previous emission"
+    assert not (exporter.default / "Other_01a_e.tga").exists()
+
+
+def test_diffuse_alpha_is_removed_only_when_opacity_is_missing(project_exporter):
+    exporter = project_exporter
+    config, _ = exporter.module.build_export_config("project")
+    assert config["exportPresets"][0]["maps"][0]["channels"][-1]["srcMapName"] == "opacity"
+    exporter.available.remove("Opacity")
+    original = exporter.api.list_resource_export_presets
+    presets = original()
+    diffuse = presets[0].list_output_maps()[0]
+    exporter.api.list_resource_export_presets = lambda: presets
+    config, _ = exporter.module.build_export_config("project")
+    assert config["exportPresets"][0]["maps"][0]["channels"] == diffuse["channels"][:3]

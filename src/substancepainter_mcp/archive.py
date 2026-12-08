@@ -106,7 +106,7 @@ def _directory(result, filename, root, expected):
         raise RuntimeError("材质归档校验失败 {}：{}".format(filename, exc)) from exc
 
 
-def resolve_archives(project, materials):
+def resolve_archives(project, materials, allow_missing=False):
     """Return per-material destinations, or None when Maya Flow is not configured.
 
     materials maps each exact Texture Set name to its planned TGA filenames.
@@ -125,6 +125,8 @@ def resolve_archives(project, materials):
         model = _directory(results.get(name + ".fbx"), name, root, "Link_FBX")
         material = _directory(results.get(name + ".material"), name, root, "Link_Material")
         if model is None and material is None:
+            if allow_missing:
+                continue
             raise RuntimeError("材质归档校验失败：纹理集 {} 未匹配到 DCC 归档规则，请检查材质名称。".format(name))
         textures = [_directory(results.get(filename), filename, root, "Link_Texture")
                     for filename in files]
@@ -138,4 +140,4 @@ def resolve_archives(project, materials):
             "texture_set": name, "output_directory": str(textures[0] if textures else base / "Link_Texture"),
             "material_directory": str(material or base / "Link_Material"), "path_source": "dcc",
         }
-    return archives
+    return archives or None

@@ -70,6 +70,8 @@ def install(painter_python=None, replace_edited=False, mesh_maps_python=None):
         "    sys.path.insert(0, _modules)\n"
         "from substancepainter_mcp.mesh_maps_plugin import start_plugin, close_plugin\n"
     )
+    targets[mesh_maps_root / "plugins/sp_clipboard_texture.py"] = (
+        package / "clipboard_texture.py").read_text("utf-8")
     old_hashes = previous.get("files", {})
     changed = [str(path) for path, text in targets.items() if path.exists()
                and fingerprint(path) != hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -85,6 +87,8 @@ def install(painter_python=None, replace_edited=False, mesh_maps_python=None):
         shutil.copy2(path, backup)
         backups.append(str(backup))
     for path, text in targets.items():
+        if path.is_file() and fingerprint(path) == hashlib.sha256(text.encode("utf-8")).hexdigest():
+            continue
         atomic_write(path, text)
     record = {"version": __version__, "python": sys.executable,
               "painter_python": str(python_root),
@@ -94,7 +98,7 @@ def install(painter_python=None, replace_edited=False, mesh_maps_python=None):
     return {"installed": True, "version": __version__, "state": str(root),
             "painter_python": str(python_root), "backups": backups,
             "mesh_maps_python": str(mesh_maps_root),
-            "hint": "Restart Painter and enable sp_mesh_maps in Python > Plugins for the toolbar; "
+            "hint": "Restart Painter and enable sp_mesh_maps and sp_clipboard_texture in Python > Plugins; "
                     "start the MCP worker with SUBSTANCE_PAINTER_PLUGINS_PATH pointing to painter_python."}
 
 
