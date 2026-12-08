@@ -4,7 +4,18 @@
 
 一个 stdio MCP 服务提供 8 个顶层工具、45 个原生操作、79 个 `workflow.*` 操作，以及 2 个网格贴图导出操作。仓库同时分发 ATOM 项目贴图导出和剪贴板图片导入两个 Painter 插件。外部 Python 环境与 Painter 插件分离；Painter 内只依赖标准库和自带的 PySide6/Adobe API。
 
-## 安装与启动
+## 独立 Python 插件安装
+
+只使用 SP 插件时，从仓库的 `plugins` 目录取这两个文件，直接复制到 Painter 用户目录 `Documents/Adobe/Adobe Substance 3D Painter/python/plugins`：
+
+- `plugins/sp_mesh_maps.py`：导出ATOM项目贴图。
+- `plugins/sp_clipboard_texture.py`：粘贴剪贴板图片到 Project / Texture。
+
+重启 Painter，在 **Python → Plugins** 勾选对应脚本即可。两个文件均为完整独立的 Python 插件，只使用 SP 自带的 Python、PySide 和 Painter API，不导入 MCP 包，不需要 `mcp.json`、外部 Python 环境、MCP 安装目录或服务。
+
+导出脚本内置 DCC 目录解析调用：存在本机 Maya Flow 配置并匹配归档规则时，直接运行 `RepoDescriptionParser.exe` 查询 `Link_Texture`；无 DCC 配置或名称未匹配时，直接使用 SP 默认导出路径。DCC 路径冲突、配置损坏或解析器运行报错会提示具体原因。
+
+## MCP 安装与启动（可选）
 
 需要 Python 3.10+、已授权的 Adobe Substance 3D Painter。已在本机 Painter 12.1.5 / 内置 Python 3.13.9、外部 MCP Python 3.11.9 验证，其他版本应以 `painter_describe` 和实际调用结果为准。
 
@@ -23,7 +34,7 @@
 
 `install.ps1` 同时将 `sp_mesh_maps.py` 安装到当前用户的 `Documents/Adobe/Adobe Substance 3D Painter/python/plugins`，Windows 使用系统实际的“文档”目录（支持重定向）。重启日常使用的 Painter，在 **Python → Plugins** 中启用 `sp_mesh_maps`，即可使用“文件”菜单中的“导出ATOM项目贴图”和 `SP_Texture` 工具栏中的同名按钮。
 
-按钮与 MCP 的 `mesh_maps.plan_export` / `mesh_maps.export` 共用 `mesh_export.py`，网格贴图导出接口保持可用。界面只保留 ATOM 项目贴图导出按钮，直接在当前 Painter 工程执行，覆盖同名文件并显示结果；不需要启动 MCP 服务或后台 worker。插件从安装器托管的 `state/modules` 加载代码，保留该目录即可使用。
+界面只保留 ATOM 项目贴图导出按钮，直接在当前 Painter 工程执行，覆盖同名文件并显示结果。`sp_mesh_maps.py` 已包含完整导出核心和 DCC 路径解析逻辑，安装后即使没有 MCP 目录也可使用。MCP 的网格贴图导出接口独立保留。
 
 同一插件的 **导出ATOM项目贴图** 按钮按本机 `Atom_dmrm` 和 `Atom_color_new` 预设打包 `_d`、`_m`、`_nor`、`_e`、`_01_mask`、`_02_mask`，输出 8-bit TGA，沿用工程分辨率。DCC 规则匹配到的材质沿用 `Link_Texture` 归档目录，未匹配到的材质使用 SP 自带的默认导出目录（`export.get_default_export_path()`）。没有对应来源通道或实际像素为纯黑的贴图会跳过，结果弹窗列出跳过原因；检查覆盖前先在临时目录导出和检查完整像素，保留极小的非黑细节，临时文件自动清理。
 
@@ -45,7 +56,9 @@
 
 导入用 PNG 会保留到项目成功保存或关闭，兼容 Painter 延迟读取；随后自动清理。禁用插件不会提前删除尚未保存图片的来源文件。资源保存到 `.spp` 后随项目保留。
 
-只需要剪贴板插件时，也可以将 `src/substancepainter_mcp/clipboard_texture.py` 复制到用户 `python/plugins` 目录并改名为 `sp_clipboard_texture.py`，它不依赖 MCP 安装目录。两个插件都不需要启动 MCP 服务或后台 worker。
+手动安装直接使用 `plugins/sp_clipboard_texture.py`，无需改名。两个插件都不需要启动 MCP 服务或后台 worker。
+
+开发时修改包内的 `archive.py`、`mesh_export.py`、`mesh_maps_plugin.py` 或 `clipboard_texture.py` 后，执行 `PYTHONPATH=src python -m substancepainter_mcp.standalone` 重新生成 `plugins` 目录的独立分发文件；测试会核对分发文件与当前源码一致。安装器也从相同源码生成独立脚本。
 
 ## MCP 调用
 

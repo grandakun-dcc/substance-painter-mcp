@@ -9,6 +9,7 @@ from pathlib import Path
 
 from . import __version__
 from .common import atomic_write, dumps, home
+from .standalone import export_plugin_source
 
 
 def fingerprint(path):
@@ -62,14 +63,7 @@ def install(painter_python=None, replace_edited=False, mesh_maps_python=None):
         '"""Dedicated worker window policy, managed by SubstancePainter-MCP."""\n'
         "from substancepainter_mcp.worker_window import start_plugin, close_plugin\n"
     )
-    targets[mesh_maps_root / "plugins/sp_mesh_maps.py"] = (
-        '"""SP Mesh Maps toolbar, managed by SubstancePainter-MCP."""\n'
-        "import sys\n"
-        f"_modules = {str(modules)!r}\n"
-        "if _modules not in sys.path:\n"
-        "    sys.path.insert(0, _modules)\n"
-        "from substancepainter_mcp.mesh_maps_plugin import start_plugin, close_plugin\n"
-    )
+    targets[mesh_maps_root / "plugins/sp_mesh_maps.py"] = export_plugin_source()
     targets[mesh_maps_root / "plugins/sp_clipboard_texture.py"] = (
         package / "clipboard_texture.py").read_text("utf-8")
     old_hashes = previous.get("files", {})

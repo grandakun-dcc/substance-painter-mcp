@@ -44,8 +44,11 @@ def test_toolbar_uses_shared_exporter_and_uninstalls_with_worker(tmp_path, monke
     toolbar = painter_user_python / "plugins/sp_mesh_maps.py"
     source = toolbar.read_text("utf-8")
     assert result["mesh_maps_python"] == str(painter_user_python.resolve())
-    assert "substancepainter_mcp.mesh_maps_plugin import start_plugin, close_plugin" in source
-    assert "build_export_config" not in source
+    assert "substancepainter_mcp" not in source
+    assert "sys.path" not in source
+    assert "def build_export_config" in source
+    assert "def resolve_archives" in source
+    assert "def start_plugin" in source
     modules = tmp_path / "state/modules/substancepainter_mcp"
     assert "from .mesh_export import export_project_textures_data" in (
         modules / "mesh_maps_plugin.py").read_text("utf-8")
