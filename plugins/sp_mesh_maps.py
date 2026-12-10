@@ -168,21 +168,31 @@ def _filename_part(value):
 
 
 def _project_maps():
-    presets = {preset.resource_id.name: preset
-               for preset in sp_export.list_resource_export_presets()}
-    maps = {}
-    for name in ("Atom_dmrm", "Atom_color_new"):
-        if name not in presets:
-            raise RuntimeError("缺少项目导出预设 {}，请先将对应 .spexp 安装到 SP。".format(name))
-        for entry in presets[name].list_output_maps():
-            maps[entry["fileName"]] = entry
-    result = []
-    for suffix in ("d", "m", "nor", "e", "01_mask", "02_mask"):
-        key = "$textureSet_" + suffix
-        if key not in maps:
-            raise RuntimeError("Atom 导出预设缺少 {} 贴图，请检查预设。".format(key))
-        result.append(deepcopy(maps[key]))
-    return result
+    """ATOM channel packing, embedded so no external .spexp is required."""
+    def channel(dest, source, component, kind="documentMap"):
+        return {"destChannel": dest, "srcChannel": component,
+                "srcMapType": kind, "srcMapName": source}
+
+    def output(suffix, channels):
+        return {"fileName": "$textureSet_" + suffix, "channels": channels,
+                "parameters": {"bitDepth": "8", "dithering": False, "fileFormat": "tga"}}
+
+    maps = [
+        output("d", [channel(dest, "baseColor", dest) for dest in "RGB"]
+               + [channel("A", "opacity", "L")]),
+        output("m", [channel("R", "metallic", "L"),
+                     channel("G", "black", "R", "defaultMap"),
+                     channel("B", "black", "R", "defaultMap")]),
+        output("nor", [channel("R", "Normal_OpenGL", "R", "virtualMap"),
+                       channel("G", "Normal_OpenGL", "G", "virtualMap"),
+                       channel("B", "ambient_occlusion", "L", "meshMap"),
+                       channel("A", "roughness", "L")]),
+        output("e", [channel(dest, "emissive", dest) for dest in "RGB"]),
+    ]
+    for suffix, first in (("01_mask", 1), ("02_mask", 5)):
+        maps.append(output(suffix, [channel(dest, "user" + str(first + index), component)
+                                   for index, (dest, component) in enumerate(zip("RGBA", "RGBL"))]))
+    return maps
 
 
 def _has_source(channel, stack, texture_set):

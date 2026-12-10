@@ -162,29 +162,12 @@ def test_archive_query_uses_painters_actual_udim_filenames(exporter, monkeypatch
 
 @pytest.fixture
 def project_exporter(exporter, monkeypatch):
-    def preset(name, suffixes):
-        maps = [{"fileName": "$textureSet_" + suffix,
-                 "parameters": {"bitDepth": "8", "fileFormat": "tga"},
-                 "channels": [{"destChannel": "A", "srcChannel": "L",
-                               "srcMapType": "documentMap", "srcMapName": "user8"}]}
-                for suffix in suffixes]
-        for item in maps:
-            if item["fileName"].endswith("_d"):
-                item["channels"] = [
-                    {"destChannel": dest, "srcChannel": dest,
-                     "srcMapType": "documentMap", "srcMapName": "user8"} for dest in "RGB"] + [
-                    {"destChannel": "A", "srcChannel": "L", "srcMapType": "documentMap",
-                     "srcMapName": "opacity"}]
-        return SimpleNamespace(resource_id=SimpleNamespace(name=name), list_output_maps=lambda: maps)
-
-    exporter.api.list_resource_export_presets = lambda: [
-        preset("Atom_dmrm", ["d", "m", "nor", "e", "01_mask"]),
-        preset("Atom_color_new", ["01_mask", "02_mask"])]
     exporter.default = exporter.root / "SP_Default"
     exporter.api.get_default_export_path = lambda: str(exporter.default)
     texture_module = exporter.module.sp_textureset
-    texture_module.ChannelType = SimpleNamespace(User8="User8", Opacity="Opacity")
-    exporter.available = {"User8", "Opacity"}
+    channel_names = ["BaseColor", "Opacity", "Metallic", "Roughness", "Emissive", "Normal", "Height"] + ["User" + str(i) for i in range(1, 9)]
+    texture_module.ChannelType = SimpleNamespace(**{name: name for name in channel_names})
+    exporter.available = set(channel_names)
     for texture_set in exporter.textures:
         texture_set.all_stacks = lambda: [SimpleNamespace(
             has_channel=lambda channel: channel in exporter.available)]
@@ -203,16 +186,36 @@ def test_project_export_writes_all_six_maps_to_each_material_archive(project_exp
         assert {path.name for path in directory.iterdir()} == {
             name + suffix + ".tga" for suffix in ("_d", "_m", "_nor", "_e", "_01_mask", "_02_mask")}
     channels = exporter.calls[0]["exportPresets"][0]["maps"][-1]["channels"]
-    assert channels == [{"destChannel": "A", "srcChannel": "L",
-                         "srcMapType": "documentMap", "srcMapName": "user8"}]
+    assert [c["srcMapName"] for c in channels] == ["user5", "user6", "user7", "user8"]
+    assert [c["destChannel"] for c in channels] == list("RGBA")
 
 
-def test_missing_atom_preset_stops_before_export(project_exporter):
+def test_export_does_not_query_external_presets(project_exporter):
     exporter = project_exporter
-    exporter.api.list_resource_export_presets = lambda: []
-    with pytest.raises(RuntimeError, match="缺少项目导出预设"):
-        exporter.module.export_project_textures_data()
-    assert not exporter.calls and not exporter.fallback.exists()
+    def reject():
+        raise AssertionError("External presets must not be queried")
+    exporter.api.list_resource_export_presets = reject
+    result = exporter.module.export_project_textures_data()
+    assert len(result["files"]) == 12
+
+
+def test_embedded_atom_channel_packing(project_exporter):
+    maps = {item["fileName"]: item["channels"] for item in project_exporter.module._project_maps()}
+    def packed(suffix):
+        return [(c["destChannel"], c["srcMapType"], c["srcMapName"], c["srcChannel"])
+                for c in maps["$textureSet_" + suffix]]
+    assert packed("d") == [(dest, "documentMap", "baseColor", dest) for dest in "RGB"] + [
+        ("A", "documentMap", "opacity", "L")]
+    assert packed("m") == [("R", "documentMap", "metallic", "L"),
+                            ("G", "defaultMap", "black", "R"), ("B", "defaultMap", "black", "R")]
+    assert packed("nor") == [("R", "virtualMap", "Normal_OpenGL", "R"),
+                              ("G", "virtualMap", "Normal_OpenGL", "G"),
+                              ("B", "meshMap", "ambient_occlusion", "L"),
+                              ("A", "documentMap", "roughness", "L")]
+    assert packed("e") == [(dest, "documentMap", "emissive", dest) for dest in "RGB"]
+    for suffix, first in (("01_mask", 1), ("02_mask", 5)):
+        assert packed(suffix) == [(dest, "documentMap", "user" + str(first + i), src)
+                                  for i, (dest, src) in enumerate(zip("RGBA", "RGBL"))]
 
 
 def test_project_export_conflicts_stop_before_any_archive_is_written(project_exporter, monkeypatch):
@@ -249,6 +252,8 @@ def test_project_export_can_mix_dcc_and_sp_default(project_exporter, monkeypatch
 def test_no_source_channels_skips_all_outputs(project_exporter):
     exporter = project_exporter
     exporter.available.clear()
+    for texture_set in exporter.textures:
+        texture_set.get_mesh_map_resource = lambda usage: None
     result = exporter.module.export_project_textures_data()
     assert not result["files"] and len(result["skipped"]) == 12
     assert not exporter.calls and not exporter.default.exists()
@@ -271,9 +276,6 @@ def test_diffuse_alpha_is_removed_only_when_opacity_is_missing(project_exporter)
     config, _ = exporter.module.build_export_config("project")
     assert config["exportPresets"][0]["maps"][0]["channels"][-1]["srcMapName"] == "opacity"
     exporter.available.remove("Opacity")
-    original = exporter.api.list_resource_export_presets
-    presets = original()
-    diffuse = presets[0].list_output_maps()[0]
-    exporter.api.list_resource_export_presets = lambda: presets
+    diffuse = exporter.module._project_maps()[0]
     config, _ = exporter.module.build_export_config("project")
     assert config["exportPresets"][0]["maps"][0]["channels"] == diffuse["channels"][:3]

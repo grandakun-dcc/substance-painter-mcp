@@ -36,11 +36,11 @@
 
 界面只保留 ATOM 项目贴图导出按钮，直接在当前 Painter 工程执行，覆盖同名文件并显示结果。`sp_mesh_maps.py` 已包含完整导出核心和 DCC 路径解析逻辑，安装后即使没有 MCP 目录也可使用。MCP 的网格贴图导出接口独立保留。
 
-同一插件的 **导出ATOM项目贴图** 按钮按本机 `Atom_dmrm` 和 `Atom_color_new` 预设打包 `_d`、`_m`、`_nor`、`_e`、`_01_mask`、`_02_mask`，输出 8-bit TGA，沿用工程分辨率。DCC 规则匹配到的材质沿用 `Link_Texture` 归档目录，未匹配到的材质使用 SP 自带的默认导出目录（`export.get_default_export_path()`）。没有对应来源通道或实际像素为纯黑的贴图会跳过，结果弹窗列出跳过原因；检查覆盖前先在临时目录导出和检查完整像素，保留极小的非黑细节，临时文件自动清理。
+同一插件的 **导出ATOM项目贴图** 按钮使用脚本内置的 ATOM 通道规则打包 `_d`、`_m`、`_nor`、`_e`、`_01_mask`、`_02_mask`，输出 8-bit TGA，沿用工程分辨率。DCC 规则匹配到的材质沿用 `Link_Texture` 归档目录，未匹配到的材质使用 SP 自带的默认导出目录（`export.get_default_export_path()`）。没有对应来源通道或实际像素为纯黑的贴图会跳过，结果弹窗列出跳过原因；检查覆盖前先在临时目录导出和检查完整像素，保留极小的非黑细节，临时文件自动清理。
 
-使用前需要将项目的 `Atom_dmrm.spexp` 和 `Atom_color_new.spexp` 安装到 Painter 的用户 `assets/export-presets` 目录；这两个项目预设不随仓库分发。缺少预设时插件会提示，不会猜测通道打包规则。
+无需安装或选择任何 `.spexp` 导出预设。内置打包规则：`_d` = BaseColor RGB + 可选 Opacity A；`_m` = Metallic R、GB 填黑；`_nor` = OpenGL 法线 RG、AO B、Roughness A；`_e` = Emissive RGB；`_01_mask` = User1–4，`_02_mask` = User5–8，分别写入 RGBA。
 
-`_d` 有 Opacity 通道时输出 RGBA（包括全不透明的 Alpha），没有时输出 RGB。两张 mask 按预设保留 RGBA，不存在的遮罩来源通道填黑；纯黑检查包含 mask 的 Alpha。纯黑底色如果透明度包含有效的非全不透明数据也会保留。跳过的文件不覆盖或删除目标目录中已有的同名文件。
+`_d` 有 Opacity 通道时输出 RGBA（包括全不透明的 Alpha），没有时输出 RGB。两张 mask 保留 RGBA，不存在的遮罩来源通道填黑；纯黑检查包含 mask 的 Alpha。纯黑底色如果透明度包含有效的非全不透明数据也会保留。跳过的文件不覆盖或删除目标目录中已有的同名文件。
 
 如使用自定义用户插件目录，传入其 `python` 根目录；安装器会记住该位置，后续修复无需重复指定：
 
